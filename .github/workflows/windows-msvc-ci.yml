@@ -1,500 +1,232 @@
-diff --git a/.devcontainer/devcontainer.json b/.devcontainer/devcontainer.json
-
-new file mode 100644
-
-index 0000000..d6fa1d9
-
---- /dev/null
-
-+++ b/.devcontainer/devcontainer.json
-
-@@ -0,0 +1,23 @@
-
-+{
-
-+  "name": "LightCam Cloud Dev (C++20 + Android Gradle 8.9)",
-
-+  "image": "https://www.google.com/search?q=mcr.microsoft.com/devcontainers/cpp:ubuntu-22.04",
-
-+  "features": {
-
-+    "ghcr.io/devcontainers/features/java:1": {
-
-+      "version": "17",
-
-+      "jdkDistro": "tem",
-
-+      "installGradle": true,
-
-+      "gradleVersion": "8.9"
-
-+    },
-
-+    "ghcr.io/devcontainers/features/github-cli:1": {}
-
-+  },
-
-+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg python3-yaml unzip ninja-build && chmod +x scripts/codespaces_verify.sh android/LightCamSender/gradlew",
-
-+  "customizations": {
-
-+    "vscode": {
-
-+      "extensions": [
-
-+        "ms-vscode.cpptools",
-
-+        "ms-vscode.cmake-tools",
-
-+        "redhat.vscode-yaml"
-
-+      ]
-
-+    }
-
-+  }
-
-+}
-
-diff --git a/.github/workflows/windows-msvc-ci.yml b/.github/workflows/windows-msvc-ci.yml
-
-index 326321b..3001900 100644
-
---- a/.github/workflows/windows-msvc-ci.yml
-
-+++ b/.github/workflows/windows-msvc-ci.yml
-
-@@ -198,8 +198,23 @@ jobs:
-
-           cp "$APK" "dist/LightCamSender-1.0.0-rc2-debug.apk"
-
-           ls -lh "dist/LightCamSender-1.0.0-rc2-debug.apk"
-
- 
-
-+      - name: Check Optional Android Release Signing Configuration
-
-+        id: signing_check
-
-+        env:
-
-+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-
-+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-
-+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-
-+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
-+        run: |
-
-+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-
-+            echo "enabled=true" >> "$GITHUB_OUTPUT"
-
-+          else
-
-+            echo "enabled=false" >> "$GITHUB_OUTPUT"
-
-+            echo "Optional Android release signing secrets are not configured; skipping release APK signing."
-
-+          fi
-
-+
-
-       - name: Optional Signed Release APK (Only When Signing Secrets Are Configured)
-
--        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
-
-+        if: steps.signing_check.outputs.enabled == 'true'
-
-         working-directory: android/LightCamSender
-
-         env:
-
-           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-
-@@ -220,6 +235,14 @@ jobs:
-
-           path: dist/LightCamSender-1.0.0-rc2-debug.apk
-
-           if-no-files-found: error
-
- 
-
-+      - name: Upload Optional Signed Android Release APK Artifact
-
-+        if: steps.signing_check.outputs.enabled == 'true'
-
-+        uses: actions/upload-artifact@v4
-
-+        with:
-
-+          name: LightCam-Android-Release-Signed-APK
-
-+          path: dist/LightCamSender-1.0.0-rc2-release-signed.apk
-
-+          if-no-files-found: error
-
-+
-
-       - name: Upload Android Build Logs & Unit Test Reports
-
-         if: always()
-
-         uses: actions/upload-artifact@v4
-
-diff --git a/.gitignore b/.gitignore
-
-index b395d13..6f5ef80 100644
-
---- a/.gitignore
-
-+++ b/.gitignore
-
-@@ -4,6 +4,8 @@ build-*/
-
- dist/
-
- _rc_build/
-
- _rc_asan/
-
-+_rc2_build/
-
-+_ci_verify_build/
-
- *.o
-
- *.obj
-
- *.a
-
-@@ -12,24 +14,32 @@ _rc_asan/
-
- *.dll
-
- *.so
-
- *.apk
-
-+*.aab
-
- *.mkv
-
- *.mp4
-
- *.bmp
-
- *.log
-
-+test_fixture_report.json
-
- 
-
- # Android Gradle
-
- android/LightCamSender/.gradle/
-
- android/LightCamSender/build/
-
- android/LightCamSender/app/build/
-
- android/LightCamSender/local.properties
-
-+keystore.properties
-
- 
-
--# Secrets & local diagnostics (NEVER commit keys, certificates, or unredacted reports)
-
-+# Secrets, passwords, signing keys & private certificates (NEVER commit)
-
- *.jks
-
- *.keystore
-
- *.pem
-
- *.key
-
- *.pfx
-
- *.p12
-
-+*.cer
-
-+*.crt
-
-+*.secret
-
- .env
-
-+.env.*
-
-+secrets.*
-
- audit_output/
-
- hardware_report.json
-
-diff --git a/scripts/codespaces_verify.sh b/scripts/codespaces_verify.sh
-
-new file mode 100755
-
-index 0000000..653a69d
-
---- /dev/null
-
-+++ b/scripts/codespaces_verify.sh
-
-@@ -0,0 +1,52 @@
-
-+#!/usr/bin/env bash
-
-+# LightCam Cloud Verification Script for GitHub Codespaces (max 2 parallel jobs)
-
-+set -euo pipefail
-
-+
-
-+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-+cd "$ROOT_DIR"
-
-+
-
-+echo "=== 1. Validate GitHub Actions Workflows & Packaging Strictness ==="
-
-+python3 - << 'PYEOF'
-
-+import pathlib, yaml
-
-+
-
-+for wf in sorted(pathlib.Path(".github/workflows").glob("*.yml")):
-
-+    data = yaml.safe_load(wf.read_text())
-
-+    assert "jobs" in data, f"Missing jobs in {wf}"
-
-+    for job_id, job in data["jobs"].items():
-
-+        if isinstance(job.get("if"), str):
-
-+            assert "secrets." not in job["if"], f"secrets.* forbidden in job.if ({wf}:{job_id})"
-
-+        for step in job.get("steps", []):
-
-+            if isinstance(step.get("if"), str):
-
-+                assert "secrets." not in step["if"], f"secrets.* forbidden in step.if ({wf}:{job_id})"
-
-+    print(f"[PASS] {wf}: valid YAML, zero secrets.* in if expressions")
-
-+
-
-+iss = pathlib.Path("packaging/LightCam.iss").read_text()
-
-+assert "skipifsourcedoesntexist" not in iss.lower(), "LightCam.iss must not use skipifsourcedoesntexist"
-
-+assert 'MyAppVersion "1.0.0-rc2"' in iss, "LightCam.iss version mismatch"
-
-+print("[PASS] packaging/LightCam.iss verified (1.0.0-rc2, strict required files)")
-
-+PYEOF
-
-+
-
-+echo "=== 2. C++20 Debug Build & CTest (max 2 parallel jobs) ==="
-
-+cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug -DLIGHTCAM_BUILD_TESTS=ON -DLIGHTCAM_BUILD_DIAGNOSTICS=ON
-
-+cmake --build build-debug --parallel 2
-
-+ctest --test-dir build-debug --output-on-failure
-
-+
-
-+echo "=== 3. C++20 Release Build & CTest (max 2 parallel jobs) ==="
-
-+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DLIGHTCAM_BUILD_TESTS=ON -DLIGHTCAM_BUILD_DIAGNOSTICS=ON
-
-+cmake --build build-release --parallel 2
-
-+ctest --test-dir build-release --output-on-failure
-
-+
-
-+echo "=== 4. Android Gradle 8.9 Wrapper & Unit Tests (when Android SDK is present) ==="
-
-+if [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]; then
-
-+  pushd android/LightCamSender >/dev/null
-
-+  if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-
-+    gradle wrapper --gradle-version 8.9 --distribution-type bin
-
-+  fi
-
-+  chmod +x gradlew
-
-+  ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
-
-+  popd >/dev/null
-
-+else
-
-+  echo "[SKIP] ANDROID_HOME not set in Codespace — Android APK will be built & verified by GitHub Actions."
-
-+fi
-
-+
-
-+echo "[PASS] Codespaces cloud verification completed."
-
-diff --git a/tests/rc/test_release_candidate.cpp b/tests/rc/test_release_candidate.cpp
-
-index 154bc66..b0f92b1 100644
-
---- a/tests/rc/test_release_candidate.cpp
-
-+++ b/tests/rc/test_release_candidate.cpp
-
-@@ -267,6 +267,59 @@ void test_04_receiver_ready_and_stream_config_ack_handshake() {
-
-     LIGHTCAM_CHECK(parse_control_packet(transport.outbound[1], parsed) && parsed.command == ControlCommand::StreamConfigAck);
-
- }
-
- 
-
-+void test_05_mkv_avcc_multinal_framing() {
-
-+    RecordingMetadata meta;
-
-+    meta.container = RecordingContainer::MKV;
-
-+    meta.output_path = "rc_avcc_multinal.mkv";
-
-+    meta.video_codec = PacketCodecId::H264;
-
-+    meta.width = 1920;
-
-+    meta.height = 1080;
-
-+    meta.video_codec_config = make_immutable_buffer({
-
-+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x28, 0x9A,
-
-+        0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x3C, 0x80
-
-+    });
-
-+
-
-+    MkvPassthroughMuxer mux;
-
-+    LIGHTCAM_CHECK(mux.open(meta).ok);
-
-+
-
-+    // Multi-NAL Annex-B access unit: 3-byte start-code SEI + 4-byte start-code IDR slice
-
-+    MediaPacket idr;
-
-+    idr.header.type = PacketType::Video;
-
-+    idr.header.stream_id = 1;
-
-+    idr.header.sequence_number = 1;
-
-+    idr.header.monotonic_timestamp_us = 0;
-
-+    idr.header.codec = PacketCodecId::H264;
-
-+    idr.header.frame_width = 1920;
-
-+    idr.header.frame_height = 1080;
-
-+    idr.header.flags = FlagKeyframe;
-
-+    idr.payload = make_immutable_buffer({
-
-+        0x00, 0x00, 0x01, 0x06, 0x05, 0x01, 0xAA,
-
-+        0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21, 0x10
-
-+    });
-
-+    LIGHTCAM_CHECK(mux.write_packet(idr).ok);
-
-+    LIGHTCAM_CHECK(mux.finalize().ok);
-
-+
-
-+    std::ifstream in("rc_avcc_multinal.mkv", std::ios::binary);
-
-+    std::vector<uint8_t> file_bytes((std::istreambuf_iterator&lt;char&gt;(in)), std::istreambuf_iterator&lt;char&gt;());
-
-+    // Verify 4-byte big-endian AVCC length prefix (0x00 0x00 0x00 0x04) before SEI NAL (0x06)
-
-+    // and (0x00 0x00 0x00 0x05) before IDR NAL (0x65)
-
-+    bool found_sei_avcc = false;
-
-+    bool found_idr_avcc = false;
-
-+    for (size_t i = 0; i + 5 < file_bytes.size(); ++i) {
-
-+        if (file_bytes[i] == 0x00 && file_bytes[i+1] == 0x00 && file_bytes[i+2] == 0x00 &&
-
-+            file_bytes[i+3] == 0x04 && file_bytes[i+4] == 0x06) {
-
-+            found_sei_avcc = true;
-
-+        }
-
-+        if (file_bytes[i] == 0x00 && file_bytes[i+1] == 0x00 && file_bytes[i+2] == 0x00 &&
-
-+            file_bytes[i+3] == 0x05 && file_bytes[i+4] == 0x65) {
-
-+            found_idr_avcc = true;
-
-+        }
-
-+    }
-
-+    LIGHTCAM_CHECK(found_sei_avcc);
-
-+    LIGHTCAM_CHECK(found_idr_avcc);
-
-+    std::remove("rc_avcc_multinal.mkv");
-
-+}
-
-+
-
- } // namespace
-
- 
-
- int main() {
-
-@@ -274,6 +327,7 @@ int main() {
-
-     test_02_lan_discovery_and_audio_sync();
-
-     test_03_desktop_app_controller_end_to_end();
-
-     test_04_receiver_ready_and_stream_config_ack_handshake();
-
-+    test_05_mkv_avcc_multinal_framing();
-
-     std::cout << "[PASS] All Release Candidate MKV muxer, BMP screenshot, LAN discovery, A/V sync, Desktop AppController, and ReceiverReady/StreamConfigAck handshake tests passed.\n";
-
-     return 0;
-
- }
-
+name: LightCam Windows x64, Linux Sanitizers & Android APK CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-msvc-x64-qt6:
+    name: Windows MSVC x64 + Qt 6.7.3 Desktop, Deployment, Installer & Portable ZIP
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.7.3 (MSVC 2022 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+
+      - name: Configure CMake (VS 2022 MSVC x64 + Required Qt 6 UI + Diagnostics + Tests)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist\logs" | Out-Null
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DLIGHTCAM_BUILD_TESTS=ON `
+            -DLIGHTCAM_BUILD_DIAGNOSTICS=ON `
+            -DLIGHTCAM_BUILD_QT_UI=ON `
+            -DLIGHTCAM_REQUIRE_QT_UI=ON *>&1 | Tee-Object -FilePath "dist\logs\cmake-configure.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Debug (Max 2 Parallel Jobs)
+        shell: pwsh
+        run: |
+          cmake --build build --config Debug --parallel 2 *>&1 | Tee-Object -FilePath "dist\logs\build-debug.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Debug CTest Suites
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Debug --output-on-failure --output-junit "dist\logs\ctest-debug.xml" *>&1 | Tee-Object -FilePath "dist\logs\ctest-debug.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Release (Max 2 Parallel Jobs)
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 *>&1 | Tee-Object -FilePath "dist\logs\build-release.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "build\Release\LightCamDesktop.exe")) {
+            throw "Release build failed: build\Release\LightCamDesktop.exe is missing."
+          }
+
+      - name: Run Release CTest Suites
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --output-junit "dist\logs\ctest-release.xml" *>&1 | Tee-Object -FilePath "dist\logs\ctest-release.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Deploy Qt Runtime Dependencies (windeployqt) & Verify Launch
+        shell: pwsh
+        run: |
+          .\packaging\deploy_windows.ps1 -BuildDir "build" -Config "Release" -DeployDir "dist\deploy" *>&1 | Tee-Object -FilePath "dist\logs\windeployqt.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows Portable ZIP & Verify Contents
+        shell: pwsh
+        run: |
+          .\packaging\build_portable_zip.ps1 -DeployDir "dist\deploy" -OutZip "dist\LightCam-Windows-x64-Portable.zip" *>&1 | Tee-Object -FilePath "dist\logs\portable-zip.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows Installer (Inno Setup 6 -> LightCam-Setup-x64.exe)
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultIscc) {
+              $isccPath = $defaultIscc
+            } else {
+              choco install innosetup -y --no-progress
+              $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            }
+          } else {
+            $isccPath = $iscc.Source
+          }
+          & $isccPath "packaging\LightCam.iss" *>&1 | Tee-Object -FilePath "dist\logs\inno-setup.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "dist\LightCam-Setup-x64.exe")) {
+            throw "Installer build failed: dist\LightCam-Setup-x64.exe is missing."
+          }
+          Get-Item "dist\LightCam-Setup-x64.exe"
+
+      - name: Upload LightCamDesktop.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Windows-x64-Executable
+          path: dist/deploy/LightCamDesktop.exe
+          if-no-files-found: error
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Windows-x64-Installer
+          path: dist/LightCam-Setup-x64.exe
+          if-no-files-found: error
+
+      - name: Upload Windows Portable ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Windows-x64-Portable
+          path: dist/LightCam-Windows-x64-Portable.zip
+          if-no-files-found: error
+
+      - name: Upload Windows Build Logs & Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Windows-x64-Logs-And-Tests
+          path: dist/logs/
+          if-no-files-found: warn
+
+  linux-gcc-sanitizers:
+    name: Linux g++ C++20 (Debug, Release & ASan/UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & Test Debug
+        run: |
+          cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug -DLIGHTCAM_BUILD_TESTS=ON -DLIGHTCAM_BUILD_DIAGNOSTICS=ON
+          cmake --build build-debug --parallel 2
+          ctest --test-dir build-debug --output-on-failure
+      - name: Configure & Test Release
+        run: |
+          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DLIGHTCAM_BUILD_TESTS=ON -DLIGHTCAM_BUILD_DIAGNOSTICS=ON
+          cmake --build build-release --parallel 2
+          ctest --test-dir build-release --output-on-failure
+      - name: Configure & Test ASan + UBSan
+        run: |
+          cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" -DLIGHTCAM_BUILD_TESTS=ON
+          cmake --build build-asan --parallel 2
+          ctest --test-dir build-asan --output-on-failure
+
+  android-kotlin-gradle:
+    name: Android LightCamSender (JDK 17, Gradle 8.9, SDK 35, Kotlin Tests & Verified Debug APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Eclipse Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle 8.9 & Ensure Authentic Gradle Wrapper
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Bootstrap Gradle 8.9 Wrapper JAR if Absent & Run Kotlin Tests + Debug APK
+        working-directory: android/LightCamSender
+        run: |
+          mkdir -p ../../dist/android-logs
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+          fi
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug 2>&1 | tee ../../dist/android-logs/gradle-debug.log
+
+      - name: Verify Debug APK Structure, Manifest, Package ID, Version & Debuggable Flag
+        run: |
+          APK="android/LightCamSender/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          unzip -t "$APK" > /dev/null
+          unzip -l "$APK" | grep -q "AndroidManifest.xml"
+
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | sort -V | tail -n 1)
+          test -n "$AAPT2"
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | head -n 20
+          echo "$BADGING" | grep -q "package: name='com.lightcam.sender'"
+          echo "$BADGING" | grep -q "versionName='1.0.0-rc2'"
+          echo "$BADGING" | grep -q "application-debuggable"
+
+          mkdir -p dist
+          cp "$APK" "dist/LightCamSender-1.0.0-rc2-debug.apk"
+          ls -lh "dist/LightCamSender-1.0.0-rc2-debug.apk"
+
+      - name: Optional Signed Release APK (Only When Signing Secrets Are Configured)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        working-directory: android/LightCamSender
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="$(mktemp /tmp/lightcam-release-XXXXXX.jks)"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE" ./gradlew --no-daemon --max-workers=2 assembleRelease 2>&1 | tee ../../dist/android-logs/gradle-release.log
+          cp app/build/outputs/apk/release/app-release.apk ../../dist/LightCamSender-1.0.0-rc2-release-signed.apk
+
+      - name: Upload Verified Android Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Android-APK
+          path: dist/LightCamSender-1.0.0-rc2-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Android Build Logs & Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Android-Logs-And-Tests
+          path: |
+            dist/android-logs/
+            android/LightCamSender/app/build/test-results/
+            android/LightCamSender/app/build/reports/tests/
+          if-no-files-found: warn
