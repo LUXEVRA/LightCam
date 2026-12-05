@@ -1,0 +1,45 @@
+# Build artifacts & IDE files
+build/
+build-*/
+dist/
+_rc_build/
+_rc_asan/
+_rc2_build/
+_ci_verify_build/
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.dll
+*.so
+*.apk
+*.aab
+*.mkv
+*.mp4
+*.bmp
+*.log
+test_fixture_report.json
+
+# Android Gradle
+android/LightCamSender/.gradle/
+android/LightCamSender/build/
+android/LightCamSender/app/build/
+android/LightCamSender/local.properties
+keystore.properties
+
+# Secrets, passwords, signing keys & private certificates (NEVER commit)
+*.jks
+*.keystore
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+*.crt
+*.secret
+.env
+.env.*
+secrets.*
+audit_output/
+hardware_report.json

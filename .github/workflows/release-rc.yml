@@ -1,0 +1,165 @@
+name: LightCam Release Candidate Prerelease (v1.0.0-rc2)
+
+on:
+  push:
+    tags:
+      - 'v1.0.0-rc2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    name: Build & Verify Windows x64 Release (Qt 6.7.3 + Installer + Portable ZIP)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 (for Qt installer)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Qt 6.7.3 (MSVC 2022 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.3'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2022_64'
+          setup-python: 'false'
+
+      - name: Configure, Build & Test Release (MSVC x64 + Required Qt 6 UI)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DLIGHTCAM_BUILD_TESTS=ON `
+            -DLIGHTCAM_BUILD_DIAGNOSTICS=ON `
+            -DLIGHTCAM_BUILD_QT_UI=ON `
+            -DLIGHTCAM_REQUIRE_QT_UI=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Deploy Qt Runtime (windeployqt), Portable ZIP & Inno Setup 6 Installer
+        shell: pwsh
+        run: |
+          .\packaging\deploy_windows.ps1 -BuildDir "build" -Config "Release" -DeployDir "dist\deploy"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\packaging\build_portable_zip.ps1 -DeployDir "dist\deploy" -OutZip "dist\LightCam-Windows-x64-Portable.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if ($iscc) {
+            $isccPath = $iscc.Source
+          } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe") {
+            $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            choco install innosetup -y --no-progress
+            $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $isccPath "packaging\LightCam.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "dist\LightCam-Setup-x64.exe")) { throw "Missing LightCam-Setup-x64.exe" }
+
+      - name: Upload Windows Release Assets for Publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows
+          path: |
+            dist/LightCam-Setup-x64.exe
+            dist/LightCam-Windows-x64-Portable.zip
+          if-no-files-found: error
+
+  build-android-apk:
+    name: Build & Verify Android Debug APK (Gradle 8.9 + SDK 35)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Eclipse Temurin JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Test & Build Debug APK
+        working-directory: android/LightCamSender
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+          fi
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+
+      - name: Verify APK Integrity, Manifest, Package ID & Version
+        run: |
+          APK="android/LightCamSender/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          unzip -t "$APK" > /dev/null
+          unzip -l "$APK" | grep -q "AndroidManifest.xml"
+          AAPT2=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 | sort -V | tail -n 1)
+          BADGING=$("$AAPT2" dump badging "$APK")
+          echo "$BADGING" | grep -q "package: name='com.lightcam.sender'"
+          echo "$BADGING" | grep -q "versionName='1.0.0-rc2'"
+          echo "$BADGING" | grep -q "application-debuggable"
+          mkdir -p dist
+          cp "$APK" "dist/LightCamSender-1.0.0-rc2-debug.apk"
+
+      - name: Upload Android Release Asset for Publishing
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-android
+          path: dist/LightCamSender-1.0.0-rc2-debug.apk
+          if-no-files-found: error
+
+  publish-prerelease:
+    name: Publish GitHub Prerelease (v1.0.0-rc2)
+    runs-on: ubuntu-latest
+    needs: [ build-windows-x64, build-android-apk ]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Verified Windows & Android Assets
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify All Three Release Assets Exist
+        run: |
+          ls -lh release-assets/
+          test -f release-assets/LightCam-Setup-x64.exe
+          test -f release-assets/LightCam-Windows-x64-Portable.zip
+          test -f release-assets/LightCamSender-1.0.0-rc2-debug.apk
+
+      - name: Create GitHub Prerelease (Not Final Production Release)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v1.0.0-rc2"
+          fi
+          gh release create "$TAG" \
+            release-assets/LightCam-Setup-x64.exe \
+            release-assets/LightCam-Windows-x64-Portable.zip \
+            release-assets/LightCamSender-1.0.0-rc2-debug.apk \
+            --title "LightCam $TAG (Release Candidate)" \
+            --notes-file RELEASE_NOTES.md \
+            --prerelease

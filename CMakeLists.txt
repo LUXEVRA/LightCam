@@ -6,6 +6,7 @@ project(LightCam
     LANGUAGES CXX
 )
 
+set(LIGHTCAM_VERSION_STRING "1.0.0-rc2")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -142,11 +143,15 @@ if(LIGHTCAM_BUILD_QT_UI)
     find_package(Qt6 COMPONENTS Widgets QUIET)
     if(Qt6_FOUND)
         set(CMAKE_AUTOMOC ON)
-        add_executable(LightCamDesktop
+        set(LIGHTCAM_DESKTOP_SOURCES
             src/desktop/qt_ui/MainWindow.hpp
             src/desktop/qt_ui/MainWindow.cpp
             src/desktop/qt_ui/main_desktop.cpp
         )
+        if(WIN32)
+            list(APPEND LIGHTCAM_DESKTOP_SOURCES src/desktop/qt_ui/LightCamDesktop.rc)
+        endif()
+        add_executable(LightCamDesktop ${LIGHTCAM_DESKTOP_SOURCES})
         target_link_libraries(LightCamDesktop PRIVATE LightCam::Integration Qt6::Widgets)
         if(MSVC)
             target_compile_options(LightCamDesktop PRIVATE /W4 /Zc:__cplusplus /utf-8 /MP2)

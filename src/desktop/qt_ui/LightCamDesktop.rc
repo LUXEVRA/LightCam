@@ -1,0 +1,29 @@
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,0,0,2
+ PRODUCTVERSION 1,0,0,2
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS VS_FF_PRERELEASE
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "LightCam\0"
+            VALUE "FileDescription", "LightCam Desktop — Android-to-Windows High-Quality Mirroring & Creator Studio\0"
+            VALUE "FileVersion", "1.0.0-rc2\0"
+            VALUE "InternalName", "LightCamDesktop\0"
+            VALUE "OriginalFilename", "LightCamDesktop.exe\0"
+            VALUE "ProductName", "LightCam\0"
+            VALUE "ProductVersion", "1.0.0-rc2\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
