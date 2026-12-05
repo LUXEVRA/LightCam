@@ -198,8 +198,23 @@ jobs:
           cp "$APK" "dist/LightCamSender-1.0.0-rc2-debug.apk"
           ls -lh "dist/LightCamSender-1.0.0-rc2-debug.apk"
 
+      - name: Check Optional Android Release Signing Configuration
+        id: signing_check
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Optional Android release signing secrets are not configured; skipping release APK signing."
+          fi
+
       - name: Optional Signed Release APK (Only When Signing Secrets Are Configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        if: steps.signing_check.outputs.enabled == 'true'
         working-directory: android/LightCamSender
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -218,6 +233,14 @@ jobs:
         with:
           name: LightCam-Android-APK
           path: dist/LightCamSender-1.0.0-rc2-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Optional Signed Android Release APK Artifact
+        if: steps.signing_check.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCam-Android-Release-Signed-APK
+          path: dist/LightCamSender-1.0.0-rc2-release-signed.apk
           if-no-files-found: error
 
       - name: Upload Android Build Logs & Unit Test Reports
