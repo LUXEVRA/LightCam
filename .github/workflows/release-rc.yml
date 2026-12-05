@@ -33,7 +33,7 @@ jobs:
       - name: Configure, Build & Test Release (MSVC x64 + Required Qt 6 UI)
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build -A x64 `
             -DLIGHTCAM_BUILD_TESTS=ON `
             -DLIGHTCAM_BUILD_DIAGNOSTICS=ON `
             -DLIGHTCAM_BUILD_QT_UI=ON `
